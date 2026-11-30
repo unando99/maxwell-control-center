@@ -26,11 +26,20 @@ class Window(QWidget):
   self.mic=QLabel('Mic: Unknown'); self.mic.setAlignment(Qt.AlignmentFlag.AlignRight); indicators.addWidget(self.mic); self.summary=QLabel('EQ: Unknown'); self.summary.setAlignment(Qt.AlignmentFlag.AlignRight); indicators.addWidget(self.summary); header.addLayout(indicators); root.addLayout(header)
   self.state=QLabel('Ready'); root.addWidget(self.state)
   self.tabs=QTabWidget(); root.addWidget(self.tabs,1)
-  audio=self.page('Audio'); group=QGroupBox('Hardware preset'); r=QHBoxLayout(group); self.preset=QComboBox(); self.preset.addItems(PRESETS); r.addWidget(self.preset,1); self.btn(r,'Apply',lambda:self.run(['eq','preset',str(self.preset.currentIndex()+1)])); audio.addWidget(group)
+  audio=self.page('Audio'); group=QGroupBox('Hardware preset'); r=QHBoxLayout(group)
+  self.preset = QComboBox()
+  self.preset.addItems(PRESETS)
+  self.preset.setPlaceholderText('Select a preset')
+  self.preset.setCurrentIndex(-1)
+  r.addWidget(self.preset, 1)
+  self.preset_apply = self.btn(r, 'Apply', self.apply_preset)
+  self.preset_apply.setEnabled(False)
+  self.preset.currentIndexChanged.connect(lambda index: self.preset_apply.setEnabled(index >= 0))
+  audio.addWidget(group)
   self.side_enabled=None; self.side_last=11; self.side_expected=None
   g=QGroupBox('Sidetone'); layout=QVBoxLayout(g); self.side_status=QLabel('Status: Unknown'); layout.addWidget(self.side_status)
-  r=QHBoxLayout(); self.side_on=self.btn(r,'On',lambda:self.set_sidetone(True)); self.side_off=self.btn(r,'Off',lambda:self.set_sidetone(False)); layout.addLayout(r)
-  r=QHBoxLayout(); self.side=QSlider(Qt.Orientation.Horizontal); self.side.setRange(1,31); self.side.setValue(self.side_last); r.addWidget(self.side,1); self.side_value=QLabel(str(self.side_last)); self.side.valueChanged.connect(lambda v:self.side_value.setText(str(v))); r.addWidget(self.side_value); self.side_apply=self.btn(r,'Apply level',lambda:self.set_sidetone(True)); layout.addLayout(r); audio.addWidget(g); self.update_side(None)
+  r=QHBoxLayout(); self.side_on=self.btn(r,'On',lambda:self.set_sidetone('on')); self.side_off=self.btn(r,'Off',lambda:self.set_sidetone('off')); layout.addLayout(r)
+  r=QHBoxLayout(); self.side=QSlider(Qt.Orientation.Horizontal); self.side.setRange(1,31); self.side.setValue(self.side_last); r.addWidget(self.side,1); self.side_value=QLabel(str(self.side_last)); self.side.valueChanged.connect(lambda v:self.side_value.setText(str(v))); r.addWidget(self.side_value); self.side_apply=self.btn(r,'Apply level',lambda:self.set_sidetone(str(self.side.value()))); layout.addLayout(r); audio.addWidget(g); self.update_side(None)
   noise_group = QGroupBox('Microphone noise suppression')
   noise_layout = QVBoxLayout(noise_group)
   self.noise_current = QLabel('Current mode: Unknown')
@@ -136,13 +145,25 @@ class Window(QWidget):
   b=QPushButton(name); b.clicked.connect(lambda checked=False:fn()); l.addWidget(b); return b
  def slider(self,l,name,maxval,default,cmd):
   g=QGroupBox(name); r=QHBoxLayout(g); s=QSlider(Qt.Orientation.Horizontal); s.setRange(0,maxval); s.setValue(default); r.addWidget(s,1); label=QLabel(str(default)); s.valueChanged.connect(lambda v:label.setText(str(v))); r.addWidget(label); self.btn(r,'Apply',lambda:self.run(cmd(s.value()))); l.addWidget(g); return s
+ def apply_preset(self):
+  index = self.preset.currentIndex()
+  if index >= 0:
+   self.run(['eq', 'preset', str(index + 1)])
+
+ def update_preset(self, preset):
+  index = preset.get('index')
+  valid = type(index) is int and 1 <= index <= len(PRESETS)
+  if 'preset' not in self.edited_controls:
+   self.preset.setCurrentIndex(index - 1 if valid else -1)
+  return (preset.get('name') or PRESETS[index - 1]) if valid else 'Unknown'
+
  def update_side(self,enabled):
   self.side_enabled=enabled
   self.side_status.setText('Status: '+({True:'On',False:'Off'}.get(enabled,'Unknown')))
   self.side_on.setEnabled(enabled is False); self.side_off.setEnabled(enabled is True); self.side_apply.setEnabled(enabled is True); self.side.setEnabled(enabled is not None)
- def set_sidetone(self,enabled):
+ def set_sidetone(self,value):
   if self.side_enabled is None or (self.proc.state()!=QProcess.ProcessState.NotRunning and (not self.background_read or self.pending_command)):return
-  self.run(['sidetone',str(self.side.value() if enabled else 0)])
+  self.run(['sidetone',value])
  def apply_noise_suppression(self):
   mode = self.noise_mode.currentIndex()
   if mode >= 0:
@@ -230,10 +251,15 @@ class Window(QWidget):
   else:
    if args[:2] == ['eq', 'preset']:
     self.edited_controls.discard('preset')
-   elif args[0] in ('chatmix', 'sidetone'):
-    self.edited_controls.discard(args[0])
+   elif args[0] == 'chatmix':
+    self.edited_controls.discard('chatmix')
    if args[0] == 'sidetone':
-    self.side_expected = args[1] != '0'
+    value = args[1]
+    if value in ('on', 'off'):
+     self.side_expected = ('enabled', value == 'on')
+    else:
+     self.edited_controls.discard('sidetone')
+     self.side_expected = ('level', int(value))
     self.update_side(None)
     self.side_status.setText('Status: Updating…')
    self.proc.start(self.backend, args)
@@ -282,22 +308,21 @@ class Window(QWidget):
   if not d.get('device_responding') or d.get('link')!='ok':
    self.clear_header('Headset not responding'); return
   b=d.get('battery_percent'); mic=d.get('mic_muted'); preset=d.get('preset') or {}; side=d.get('sidetone') or {}; chat=d.get('chat_mix') or {}; fw=d.get('firmware') or {}; noise=d.get('noise_reduction') or {}
-  bs=f'{b}%' if type(b) in (int,float) else 'Unknown'; ms={True:'Muted',False:'Active'}.get(mic,'Unknown'); ps=preset.get('name') or 'Unknown'
+  bs=f'{b}%' if type(b) in (int,float) else 'Unknown'; ms={True:'Muted',False:'Active'}.get(mic,'Unknown')
   mode = noise.get('code')
   if type(mode) is not int or not 0 <= mode < len(NOISE_MODES) or 'noise_reduction' in (d.get('unreadable') or ()):
    mode = None
   self.update_noise_suppression(mode)
   self.headset_online = True
   self.updating_controls = True
-  idx=preset.get('index')
-  if 'preset' not in self.edited_controls and type(idx)==int and 1<=idx<=10: self.preset.setCurrentIndex(idx-1)
+  ps = self.update_preset({} if 'preset' in (d.get('unreadable') or ()) else preset)
+  if 'sidetone' in (d.get('unreadable') or ()):
+   side = {}
   level=side.get('level'); mix=chat.get('chat_pct')
   enabled=side.get('enabled'); enabled=enabled if type(enabled) is bool else None
   if 'sidetone' not in self.edited_controls and type(level)==int and 1<=level<=31: self.side_last=level; self.side.setValue(level)
   self.update_side(enabled)
-  if self.side_expected is not None:
-   if enabled is not self.side_expected: self.state.setText('Sidetone change not confirmed by headset; see Device tab')
-   self.side_expected=None
+  self.confirm_sidetone(enabled, level)
   if 'chatmix' not in self.edited_controls and type(mix)==int and 0<=mix<=100: self.chat.setValue(mix)
   self.updating_controls = False
   power={True:'USB powered',False:'Battery powered'}.get(d.get('usb_powered'),'Power unknown')
@@ -305,10 +330,21 @@ class Window(QWidget):
   self.details.setText(f"{d.get('model','Unknown model')} — Connected\n{power} | Sidetone: { {True:'On',False:'Off'}.get(side.get('enabled'),'Unknown')}\nHeadset: {fw.get('headset','Unknown')} | Dongle: {fw.get('dongle','Unknown')}" + (' — Firmware mismatch' if fw.get('match') is False else ''))
   if type(b) in (int,float) and 0<=b<=15 and not self.low: self.tray.showMessage('Maxwell battery low',bs); self.low=True
   elif type(b) in (int,float) and b>15: self.low=False
+ def confirm_sidetone(self, enabled=None, level=None):
+  if self.side_expected is None:
+   return
+  field, expected = self.side_expected
+  self.side_expected = None
+  actual = enabled if field == 'enabled' else level
+  if type(actual) is not type(expected) or actual != expected:
+   self.state.setText('Sidetone change not confirmed by headset; see Device tab')
+
  def clear_header(self,message):
   self.headset_online = False
   self.update_noise_suppression(None)
-  self.side_expected=None; self.update_side(None); self.details.setText(message)
+  self.update_preset({})
+  self.confirm_sidetone()
+  self.update_side(None); self.details.setText(message)
   self.dot.setStyleSheet('color: gray'); self.connection.setText(message); self.battery.setText('Battery: Unknown'); self.mic.setText('Mic: Unknown'); self.summary.setText('EQ: Unknown')
  def invalidate(self): self.curve=None; self.save.setEnabled(False); self.eqnote.setText('Read this slot before saving.')
  def gains(self,d):
