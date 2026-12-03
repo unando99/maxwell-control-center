@@ -466,7 +466,10 @@ class Window(QWidget):
    if not launcher.is_file() or not os.access(launcher, os.X_OK):
     raise OSError('Run the Maxwell installer first so the login entry can use the installed launcher.')
    desktop_file = Path.home() / '.local/share/applications/maxwell-control.desktop'
-   entry = desktop_file.read_bytes()
+   entry = b'\n'.join(
+    line + b' --start-in-tray' if line.startswith(b'Exec=') else line
+    for line in desktop_file.read_bytes().split(b'\n')
+   )
    self.autostart_file.parent.mkdir(parents=True, exist_ok=True)
    output = QSaveFile(str(self.autostart_file))
    if not output.open(QIODevice.OpenModeFlag.WriteOnly):
@@ -492,4 +495,11 @@ class Window(QWidget):
   else:self.tray.hide();e.accept();QApplication.quit()
  def exit_app(self):self.quit_now=True;self.close()
 if __name__=='__main__':
- app=QApplication(sys.argv); w=Window();w.show();sys.exit(app.exec())
+ start_in_tray = '--start-in-tray' in sys.argv[1:]
+ app = QApplication([arg for arg in sys.argv if arg != '--start-in-tray'])
+ w = Window()
+ if start_in_tray and QSystemTrayIcon.isSystemTrayAvailable():
+  w.schedule_poll()
+ else:
+  w.show()
+ sys.exit(app.exec())
