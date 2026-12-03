@@ -109,6 +109,10 @@ Icon=audio-headphones
 Terminal=false
 Categories=AudioVideo;Settings;
 DESKTOP
+autostart_file="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/maxwell-control.desktop"
+if [[ -f "$autostart_file" ]] && grep -Fxq "Exec=\"$HOME/.local/bin/maxwell-control\"" "$autostart_file"; then
+    sed -i '/^Exec=/s/$/ --start-in-tray/' "$autostart_file"
+fi
 echo 'Maxwell Control Center GUI installed.'
 backend_options=()
 if $skip_deps; then backend_options+=(--skip-deps); fi
