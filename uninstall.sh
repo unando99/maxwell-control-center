@@ -103,7 +103,7 @@ rm -f -- "$state/backend-link"
 
 rm -f -- "$HOME/.local/bin/maxwell-control" \
     "$HOME/.local/share/applications/maxwell-control.desktop" \
-    "$app_dir/main.py" "$app_dir/read-headset-status.py" \
+    "$app_dir/main.py" "$app_dir/read-headset-status.py" "$app_dir/VERSION" \
     "$config_home/autostart/maxwell-control.desktop" \
     "$config_home/MaxwellControlCenter/MaxwellControlCenter.conf"
 remaining=("$state"/*)

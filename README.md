@@ -30,6 +30,8 @@ For the **Maxwell 1 PlayStation dongle** (`3329:4b19`), choose **3) Set up Game/
 
 Set Maxwell Game as your system output and select Maxwell Chat in your voice app. The Game path is Pro Audio output 1, and Chat is output 0. Hardware or output mappings for other models may differ.
 
+If the hardware volume drops later, open the **Linux mixer** tab and click **Set Game and Chat hardware volume to 100%**. It sets both Maxwell hardware playback controls to 100%, the same as setup, after you confirm. Lower your headset volume first.
+
 ## Live status and login startup
 
 Status refreshes when the window opens, every five seconds while connected, and every 15 seconds while waiting for a headset. Optional tray polling runs once a minute. Routine status reads leave USB recovery disabled. Use **Device → Reconnect dongle** to request recovery.

@@ -91,6 +91,7 @@ qt_ready && command -v pactl >/dev/null || { echo 'Python, PyQt6 or pactl is sti
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/maxwell-control"
 install -m 644 src/maxwell-control.py "$HOME/.local/share/maxwell-control/main.py"
 install -m 644 src/read-headset-status.py "$HOME/.local/share/maxwell-control/read-headset-status.py"
+install -m 644 VERSION "$HOME/.local/share/maxwell-control/VERSION"
 install -Dm 755 uninstall.sh "$HOME/.local/share/maxwell-control/uninstall/uninstall.sh"
 install -Dm 644 config/51-audeze-maxwell.conf "$HOME/.local/share/maxwell-control/uninstall/config/51-audeze-maxwell.conf"
 cat > "$HOME/.local/bin/maxwell-control" <<'LAUNCH'
