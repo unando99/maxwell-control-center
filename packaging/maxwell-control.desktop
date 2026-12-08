@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Maxwell Control Center
+Comment=Unofficial Audeze Maxwell controls
+Exec=maxwell-control
+Icon=audio-headphones
+Terminal=false
+Categories=AudioVideo;Settings;

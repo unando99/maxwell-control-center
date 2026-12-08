@@ -7,6 +7,13 @@ from PyQt6.QtGui import QIcon, QAction
 PRESETS=['Audeze','Treble Boost','Bass Boost','Immersive','Competition','Footsteps']+[f'Preset {i} (Custom)' for i in range(1,5)]
 NOISE_MODES = ('Off', 'Low', 'High')
 FREQ=['32','64','125','250','500','1k','2k','4k','8k','16k']
+MAXWELL_PS_USB_ID = '3329:4b19'
+def read_version():
+ try:
+  return Path(__file__).with_name('VERSION').read_text().strip() or 'unknown'
+ except OSError:
+  return 'unknown'
+APP_VERSION = read_version()
 class Window(QWidget):
  def __init__(self):
   super().__init__(); self.setWindowTitle('Audeze Maxwell'); self.setWindowIcon(QIcon.fromTheme('audio-headphones')); self.resize(850,650); self.preferences=QSettings("MaxwellControlCenter", "MaxwellControlCenter")
@@ -63,7 +70,16 @@ class Window(QWidget):
   for f in FREQ:
    c=QVBoxLayout(); label=QLabel('0.0 dB'); label.setAlignment(Qt.AlignmentFlag.AlignCenter); c.addWidget(label); s=QSlider(Qt.Orientation.Vertical); s.setRange(-24,24); s.setTickPosition(QSlider.TickPosition.TicksBothSides); s.setTickInterval(6); s.valueChanged.connect(lambda v,l=label:l.setText(f'{v/2:+.1f} dB')); c.addWidget(s,1,Qt.AlignmentFlag.AlignHCenter); l=QLabel(f); l.setAlignment(Qt.AlignmentFlag.AlignCenter); c.addWidget(l); r.addLayout(c); self.bands.append(s)
   eq.addLayout(r,1); r=QHBoxLayout(); self.btn(r,'Flat EQ',lambda:[s.setValue(0) for s in self.bands]); self.save=self.btn(r,'Save to headset',self.save_eq); self.save.setEnabled(False); eq.addLayout(r); self.eqnote=QLabel('Read the selected hardware slot before saving.'); eq.addWidget(self.eqnote)
-  mix=self.page('Linux mixer'); self.mixstatus=QLabel('Discovering Maxwell audio devices…'); mix.addWidget(self.mixstatus); self.mixrows=QVBoxLayout(); mix.addLayout(self.mixrows); mix.addStretch(); self.mixer_widgets={}; self.mixer_pending={}; self.mixer_jobs={}
+  mix=self.page('Linux mixer'); self.mixstatus=QLabel('Discovering Maxwell audio devices…'); mix.addWidget(self.mixstatus)
+  hardware_row = QHBoxLayout()
+  self.max_volume = self.btn(hardware_row, 'Set Game and Chat hardware volume to 100%', self.max_hardware_volume)
+  self.max_volume.setToolTip('Sets both Maxwell hardware playback controls (PCM,0 and PCM,1) to 100%, like Game/Chat setup does.')
+  hardware_row.addStretch()
+  mix.addLayout(hardware_row)
+  self.max_volume_proc = QProcess(self)
+  self.max_volume_proc.finished.connect(self.max_volume_done)
+  self.max_volume_proc.errorOccurred.connect(lambda e: self.max_volume_done(-1, QProcess.ExitStatus.CrashExit) if e == QProcess.ProcessError.FailedToStart else None)
+  self.mixrows=QVBoxLayout(); mix.addLayout(self.mixrows); mix.addStretch(); self.mixer_widgets={}; self.mixer_pending={}; self.mixer_jobs={}
   self.mixproc=QProcess(self); self.mixproc.finished.connect(self.mixer_result); self.mixproc.errorOccurred.connect(lambda e:self.mixstatus.setText(self.mixproc.errorString())); self.mixkind='sinks'; self.mixdata=[]
   self.mixtimer=QTimer(self); self.mixtimer.timeout.connect(self.refresh_nodes); self.mixtimer.start(1500); QTimer.singleShot(0,self.refresh_nodes)
   self.preset.activated.connect(lambda _: self.edited_controls.add('preset'))
@@ -75,7 +91,7 @@ class Window(QWidget):
 
   for name,args in [('Firmware status',['firmware','status']),('Check firmware updates',['firmware','check']),('Run doctor',['doctor']),('List backups',['backup','list'])]: self.btn(diag,name,lambda a=args:self.run(a))
   self.output=QPlainTextEdit(); self.output.setReadOnly(True); diag.addWidget(self.output,1)
-  settings=self.page('Settings'); self.live=QCheckBox('Refresh headset status while the window is open'); self.live.setChecked(self.preferences.value('liveStatus', True, type=bool)); settings.addWidget(self.live); self.poll=QCheckBox('Refresh headset status every 60 seconds in the tray'); self.poll.setChecked(self.preferences.value("refresh60", False, type=bool)); settings.addWidget(self.poll); self.traycheck=QCheckBox('Close to system tray'); self.traycheck.setChecked(self.preferences.value("closeToTray", True, type=bool)); settings.addWidget(self.traycheck); settings.addWidget(QLabel('Status reads do not reset the dongle. Use Reconnect dongle in the Device tab if needed.')); settings.addStretch()
+  settings=self.page('Settings'); self.live=QCheckBox('Refresh headset status while the window is open'); self.live.setChecked(self.preferences.value('liveStatus', True, type=bool)); settings.addWidget(self.live); self.poll=QCheckBox('Refresh headset status every 60 seconds in the tray'); self.poll.setChecked(self.preferences.value("refresh60", False, type=bool)); settings.addWidget(self.poll); self.traycheck=QCheckBox('Close to system tray'); self.traycheck.setChecked(self.preferences.value("closeToTray", True, type=bool)); settings.addWidget(self.traycheck); settings.addWidget(QLabel('Status reads do not reset the dongle. Use Reconnect dongle in the Device tab if needed.')); settings.addStretch(); settings.addWidget(QLabel(f'Maxwell Control Center {APP_VERSION}'))
   config_home = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericConfigLocation)
   self.autostart_file = Path(config_home) / 'autostart' / 'maxwell-control.desktop'
   self.autostart = QCheckBox('Start Maxwell Control Center when I log in')
@@ -456,16 +472,58 @@ class Window(QWidget):
    if key in self.mixer_pending:self.flush_volume(key,self.mixer_pending[key])
    QTimer.singleShot(200,self.refresh_nodes)
   job.finished.connect(done); job.errorOccurred.connect(done); job.start('pactl',['set-'+('sink' if key[0]=='sinks' else 'source')+'-'+kind,key[1],value])
+ def maxwell_alsa_cards(self):
+  cards = []
+  for id_file in sorted(Path('/proc/asound').glob('card[0-9]*/usbid')):
+   try:
+    usb_id = id_file.read_text().strip().lower()
+   except OSError:
+    continue
+   if usb_id == MAXWELL_PS_USB_ID:
+    cards.append(id_file.parent.name[len('card'):])
+  return cards
+
+ def max_hardware_volume(self):
+  if self.max_volume_proc.state() != QProcess.ProcessState.NotRunning:
+   return
+  amixer = shutil.which('amixer')
+  if not amixer:
+   QMessageBox.warning(self, 'amixer not found', 'Install alsa-utils to provide amixer, then try again.')
+   return
+  cards = self.maxwell_alsa_cards()
+  if len(cards) != 1:
+   QMessageBox.warning(self, 'Maxwell dongle not found', f'Connect exactly one Maxwell 1 PlayStation dongle ({MAXWELL_PS_USB_ID}) and try again.')
+   return
+  answer = QMessageBox.question(self, 'Set hardware volume to 100%',
+   'This sets both Maxwell hardware playback controls (Game and Chat) to 100%.\n\n'
+   'Lower your headset volume before continuing.\n\nContinue?')
+  if answer != QMessageBox.StandardButton.Yes:
+   return
+  self.max_volume.setEnabled(False)
+  self.state.setText('Setting Maxwell hardware playback controls to 100%…')
+  self.max_volume_proc.start(amixer, ['-c', cards[0], '-s'])
+  self.max_volume_proc.write(b'sset PCM,0 100%\nsset PCM,1 100%\n')
+  self.max_volume_proc.closeWriteChannel()
+
+ def max_volume_done(self, code, status):
+  self.max_volume.setEnabled(True)
+  if code == 0 and status == QProcess.ExitStatus.NormalExit:
+   self.state.setText('Both Maxwell hardware playback controls are set to 100%.')
+  else:
+   err = bytes(self.max_volume_proc.readAllStandardError()).decode(errors='replace').strip()
+   self.state.setText('Could not set hardware volume: ' + (err or self.max_volume_proc.errorString()))
+  QTimer.singleShot(200, self.refresh_nodes)
+
  def set_autostart(self, enabled):
   try:
    if not enabled:
     self.autostart_file.unlink(missing_ok=True)
     return
 
-   launcher = Path.home() / '.local/bin/maxwell-control'
-   if not launcher.is_file() or not os.access(launcher, os.X_OK):
-    raise OSError('Run the Maxwell installer first so the login entry can use the installed launcher.')
-   desktop_file = Path.home() / '.local/share/applications/maxwell-control.desktop'
+   located = QStandardPaths.locate(QStandardPaths.StandardLocation.ApplicationsLocation, 'maxwell-control.desktop')
+   if not located:
+    raise OSError('Install Maxwell Control Center first so the login entry can use the installed launcher.')
+   desktop_file = Path(located)
    entry = b'\n'.join(
     line + b' --start-in-tray' if line.startswith(b'Exec=') else line
     for line in desktop_file.read_bytes().split(b'\n')
@@ -495,6 +553,9 @@ class Window(QWidget):
   else:self.tray.hide();e.accept();QApplication.quit()
  def exit_app(self):self.quit_now=True;self.close()
 if __name__=='__main__':
+ if '--version' in sys.argv[1:]:
+  print(f'Maxwell Control Center {APP_VERSION}')
+  sys.exit(0)
  start_in_tray = '--start-in-tray' in sys.argv[1:]
  app = QApplication([arg for arg in sys.argv if arg != '--start-in-tray'])
  w = Window()
