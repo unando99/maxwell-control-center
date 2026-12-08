@@ -74,8 +74,13 @@ class Window(QWidget):
   hardware_row = QHBoxLayout()
   self.max_volume = self.btn(hardware_row, 'Set Game and Chat hardware volume to 100%', self.max_hardware_volume)
   self.max_volume.setToolTip('Sets both Maxwell hardware playback controls (PCM,0 and PCM,1) to 100%, like Game/Chat setup does.')
+  self.auto_max_volume = QCheckBox('Also do this when the app starts or the dongle is plugged in')
+  self.auto_max_volume.setChecked(self.preferences.value('maxVolumeOnStart', False, type=bool))
+  self.auto_max_volume.toggled.connect(self.auto_max_volume_changed)
+  hardware_row.addWidget(self.auto_max_volume)
   hardware_row.addStretch()
   mix.addLayout(hardware_row)
+  self.dongle_card = None
   self.max_volume_proc = QProcess(self)
   self.max_volume_proc.finished.connect(self.max_volume_done)
   self.max_volume_proc.errorOccurred.connect(lambda e: self.max_volume_done(-1, QProcess.ExitStatus.CrashExit) if e == QProcess.ProcessError.FailedToStart else None)
@@ -404,6 +409,7 @@ class Window(QWidget):
   if QMessageBox.question(self,'Save EQ',f'Overwrite and activate custom slot {n}?')!=QMessageBox.StandardButton.Yes:return
   p=Path(self.temp.name)/'write.json'; p.write_text(json.dumps(self.updated(self.curve))); self.run(['eq','custom',str(n),'--file',str(p)])
  def refresh_nodes(self):
+  self.check_dongle()
   if self.mixproc.state()!=QProcess.ProcessState.NotRunning:return
   self.mixkind='sinks'; self.mixdata=[]; self.mixproc.start('pactl',['-f','json','list','sinks'])
  def mixer_result(self,code,status):
@@ -499,9 +505,47 @@ class Window(QWidget):
    'Lower your headset volume before continuing.\n\nContinue?')
   if answer != QMessageBox.StandardButton.Yes:
    return
+  self.apply_max_volume(amixer, cards[0])
+
+ def auto_max_volume_changed(self, enabled):
+  if enabled:
+   answer = QMessageBox.question(self, 'Set hardware volume automatically',
+    'Maxwell Control Center will set both hardware playback controls (Game and Chat) to 100% '
+    'without asking, each time it starts and each time the dongle is plugged in.\n\n'
+    'Keep your headset volume low when you connect it.\n\nTurn this on?')
+   if answer != QMessageBox.StandardButton.Yes:
+    self.auto_max_volume.blockSignals(True)
+    self.auto_max_volume.setChecked(False)
+    self.auto_max_volume.blockSignals(False)
+    return
+  self.save_preference('maxVolumeOnStart', enabled)
+
+ def check_dongle(self):
+  cards = self.maxwell_alsa_cards()
+  card = cards[0] if len(cards) == 1 else None
+  if card == self.dongle_card:
+   return
+  self.dongle_card = card
+  if card is not None and self.auto_max_volume.isChecked():
+   # Give udev and the audio server a moment to finish restoring saved levels first.
+   QTimer.singleShot(3000, lambda: self.auto_apply_max_volume(card))
+
+ def auto_apply_max_volume(self, card):
+  if self.dongle_card != card or not self.auto_max_volume.isChecked():
+   return
+  if self.max_volume_proc.state() != QProcess.ProcessState.NotRunning:
+   QTimer.singleShot(1000, lambda: self.auto_apply_max_volume(card))
+   return
+  amixer = shutil.which('amixer')
+  if not amixer:
+   self.state.setText('Could not set hardware volume: install alsa-utils to provide amixer.')
+   return
+  self.apply_max_volume(amixer, card)
+
+ def apply_max_volume(self, amixer, card):
   self.max_volume.setEnabled(False)
   self.state.setText('Setting Maxwell hardware playback controls to 100%…')
-  self.max_volume_proc.start(amixer, ['-c', cards[0], '-s'])
+  self.max_volume_proc.start(amixer, ['-c', card, '-s'])
   self.max_volume_proc.write(b'sset PCM,0 100%\nsset PCM,1 100%\n')
   self.max_volume_proc.closeWriteChannel()
 

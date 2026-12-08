@@ -32,6 +32,8 @@ Set Maxwell Game as your system output and select Maxwell Chat in your voice app
 
 If the hardware volume drops later, open the **Linux mixer** tab and click **Set Game and Chat hardware volume to 100%**. It sets both Maxwell hardware playback controls to 100%, the same as setup, after you confirm. Lower your headset volume first.
 
+Check **Also do this when the app starts or the dongle is plugged in** to apply it automatically, without asking, each time the app starts and each time the dongle is reconnected. Keep your headset volume low when you connect it.
+
 ## Live status and login startup
 
 Status refreshes when the window opens, every five seconds while connected, and every 15 seconds while waiting for a headset. Optional tray polling runs once a minute. Routine status reads leave USB recovery disabled. Use **Device → Reconnect dongle** to request recovery.
