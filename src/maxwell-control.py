@@ -520,10 +520,10 @@ class Window(QWidget):
     self.autostart_file.unlink(missing_ok=True)
     return
 
-   located = QStandardPaths.locate(QStandardPaths.StandardLocation.ApplicationsLocation, 'maxwell-control.desktop')
-   if not located:
-    raise OSError('Install Maxwell Control Center first so the login entry can use the installed launcher.')
-   desktop_file = Path(located)
+   launcher = Path.home() / '.local/bin/maxwell-control'
+   if not launcher.is_file() or not os.access(launcher, os.X_OK):
+    raise OSError('Run the Maxwell installer first so the login entry can use the installed launcher.')
+   desktop_file = Path.home() / '.local/share/applications/maxwell-control.desktop'
    entry = b'\n'.join(
     line + b' --start-in-tray' if line.startswith(b'Exec=') else line
     for line in desktop_file.read_bytes().split(b'\n')

@@ -1,4 +1,0 @@
-#!/bin/sh
-# Launcher for the system-wide (RPM) install.
-export PATH="$HOME/.local/bin:$PATH"
-exec /usr/bin/python3 /usr/share/maxwell-control/main.py "$@"
